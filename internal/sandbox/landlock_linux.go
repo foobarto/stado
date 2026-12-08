@@ -46,21 +46,24 @@ func ApplyLandlock(p Policy) error {
 
 	handled := readMask | writeMask
 
-	attr := unix.LandlockRulesetAttr{Access_fs: handled}
-	fd, err := landlockCreateRuleset(&attr, unsafe.Sizeof(attr), 0)
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
+	// Only the first UAPI field is used. Pass its size rather than the
+	// size of the growing struct so filesystem rules work on older kernels.
+	const attrSize = unsafe.Sizeof(attr.Handled_access_fs)
+	fd, err := landlockCreateRuleset(&attr, attrSize, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EOPNOTSUPP) {
 			return ErrLandlockUnavailable
 		}
-		// EINVAL usually means our attr size or access-fs bits include flags
-		// not supported by this kernel. Downgrade and try again.
+		// Older kernels may not support all requested filesystem rights.
+		// Retry with the existing compatibility mask.
 		if errors.Is(err, syscall.EINVAL) {
-			attr.Access_fs &^= unix.LANDLOCK_ACCESS_FS_TRUNCATE | unix.LANDLOCK_ACCESS_FS_REFER
-			fd, err = landlockCreateRuleset(&attr, unsafe.Sizeof(attr), 0)
+			attr.Handled_access_fs &^= unix.LANDLOCK_ACCESS_FS_TRUNCATE | unix.LANDLOCK_ACCESS_FS_REFER
+			fd, err = landlockCreateRuleset(&attr, attrSize, 0)
 			if err != nil {
 				return fmt.Errorf("landlock: create ruleset: %w", err)
 			}
-			handled = attr.Access_fs
+			handled = attr.Handled_access_fs
 			writeMask &= handled
 		} else {
 			return fmt.Errorf("landlock: create ruleset: %w", err)
